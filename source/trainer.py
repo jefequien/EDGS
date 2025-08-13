@@ -5,12 +5,15 @@ from tqdm import tqdm as tqdm
 from source.networks import Warper3DGS
 import wandb
 import sys
+import os
+import numpy as np
 
 sys.path.append('./submodules/gaussian-splatting/')
 import lpips
 from source.losses import ssim, l1_loss, psnr
 from rich.console import Console
 from rich.theme import Theme
+from utils.sh_utils import SH2RGB
 
 custom_theme = Theme({
     "info": "dim cyan",
@@ -252,6 +255,16 @@ class EDGSTrainer:
         with torch.no_grad():
             gaussians =  self.gaussians
             gaussians._scaling =  gaussians.scaling_inverse_activation(gaussians.scaling_activation(gaussians._scaling)*0.5)
+
+        points = self.gaussians._xyz.detach().cpu().numpy()
+        colors = SH2RGB(self.gaussians._features_dc.squeeze()).detach().cpu().numpy()
+        print(points.shape, points.min(), points.mean(), points.max())
+        print(colors.shape, colors.min(), colors.mean(), colors.max())
+        save_ply(
+            os.path.join(self.scene.model_path, "point_cloud_edgs.ply"),
+            points,
+            colors,
+        )
         return visualization_dict
     
 
@@ -263,3 +276,25 @@ class EDGSTrainer:
             torch.cuda.empty_cache()
         self.GS.gaussians.tmp_radii = None
 
+import plyfile
+
+def save_ply(ply_path: str, points: np.ndarray, colors: np.ndarray):
+    colors = (colors * 255.0).round().astype(np.uint8)
+    # Create structured array
+    vertex = np.array(
+        [(*point, *color) for point, color in zip(points, colors)],
+        dtype=[
+            ("x", "f4"),
+            ("y", "f4"),
+            ("z", "f4"),
+            ("red", "u1"),
+            ("green", "u1"),
+            ("blue", "u1"),
+        ],
+    )
+
+    # Create a PlyElement
+    ply_element = plyfile.PlyElement.describe(vertex, "vertex")
+
+    # Write to PLY file
+    plyfile.PlyData([ply_element], text=True).write(ply_path)
